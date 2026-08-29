@@ -10,6 +10,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.constructor import DuplicateKeyError
 
 yaml = YAML(typ="rt")
 yaml.preserve_quotes = True
@@ -28,7 +29,11 @@ def reorder_yaml_by_template(template_path: str, data_path: str) -> None:
     with open(template_path, "r") as f:
         template = yaml.load(f)
     with open(data_path, "r") as f:
-        data = yaml.load(f)
+        try:
+            data = yaml.load(f)
+        except DuplicateKeyError:
+            print('Invalid Docker Compose file.')
+            sys.exit()
 
     def move_key_to_end(data_node, key):
         val = data_node.pop(key)
