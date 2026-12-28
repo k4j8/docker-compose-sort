@@ -9,12 +9,49 @@ import tempfile
 from typing import Any
 
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.constructor import DuplicateKeyError
+from ruamel.yaml.error import CommentMark
+from ruamel.yaml.tokens import CommentToken
 
 yaml = YAML(typ="rt")
 yaml.preserve_quotes = True
 yaml.indent(mapping=2, sequence=4, offset=2)
+
+
+def preserve_service_spacing(services: CommentedMap) -> None:
+    # ruamel attaches blank lines to the preceding value, which may move
+    # when we sort the fields. Pin them to the next service instead.
+    names = list(services)
+    for index, following in enumerate(names[1:]):
+        node = services[names[index]]
+        while isinstance(node, (CommentedMap, CommentedSeq)) and node:
+            if node.anchor.value:
+                break  # A shared value may also appear elsewhere.
+            # End-of-line comments use slot 2 for a mapping value and 0
+            # for a sequence item. The last field may itself be nested.
+            if isinstance(node, CommentedMap):
+                key, slot = next(reversed(node)), 2
+            else:
+                key, slot = len(node) - 1, 0
+            comments = node.ca.items.get(key)
+            if comments and comments[slot]:
+                token = comments[slot]
+                # Block scalars already include their closing newline.
+                block = getattr(node[key], "style", None) in ("|", ">")
+                text = ("\n" if block else "") + token.value
+                prefix, gap, following_comments = text.partition("\n\n")
+                if not gap:
+                    break
+                if prefix.strip():
+                    token.value = prefix + "\n"
+                else:
+                    comments[slot] = None
+                before = services.ca.items.setdefault(following, [None] * 4)
+                separator = CommentToken("\n" + following_comments, CommentMark(0))
+                before[1] = [separator] + (before[1] or [])
+                break
+            node = node[key]
 
 
 def reorder_yaml_by_template(template_path: str, data_path: str) -> None:
@@ -63,6 +100,8 @@ def reorder_yaml_by_template(template_path: str, data_path: str) -> None:
                     # If it is a dictionary, sort through its keys (recursion)
                     reorder_in_place(template_node.get(key, wildcard_template), val)
 
+    if isinstance(data, CommentedMap) and isinstance(data.get("services"), CommentedMap):
+        preserve_service_spacing(data["services"])
     reorder_in_place(template, data)
 
     # Diff
